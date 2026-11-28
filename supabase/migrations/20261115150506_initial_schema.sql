@@ -1,7 +1,6 @@
--- Flashcards: the database for the native app.
--- Run this once in Supabase → SQL Editor → New query → Run.
--- It's safe to run again: everything is created only if it isn't there yet.
---
+-- Baseline: the schema as it was first set up by hand in the SQL Editor (from supabase/schema.sql at commit 8191cbf).
+-- Already applied to the live project; recorded in its migration history with `supabase migration repair`.
+
 --   auth.users   accounts (Supabase manages these: email, sign-in)
 --   profiles     one row per account, made automatically when someone signs up
 --   decks        a profile's decks

@@ -4,7 +4,7 @@ The native version of the flashcards app, in SwiftUI. Same decks, cards and prac
 
 ## First run
 
-1. **Set up the database.** In Supabase, open **SQL Editor → New query**, paste everything from `../supabase/schema.sql` and press **Run**. This creates the profiles (users), decks and cards tables and the privacy rules (each account only sees its own cards).
+1. **Set up the database.** The schema lives in `supabase/migrations/`. With the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started), run `supabase login`, `supabase link --project-ref <your-project-ref>` and `supabase db push`. This creates the profiles (users), decks and cards tables and the privacy rules (each account only sees its own cards). To change the database later, add a new file with `supabase migration new <name>` and push it, rather than editing tables in the dashboard.
 2. **Turn sign-in codes on.** In Supabase:
    - go to **Authentication → Sign In / Providers** and check that **Email** is on;
    - go to **Authentication → Emails → Magic Link** and put `{{ .Token }}` in the message, e.g. `Your Flashcards code is {{ .Token }}`. The app signs you in with that 6-digit code.
