@@ -24,7 +24,7 @@ struct Backup {
             let id = UUID()
             ids[webId] = id
             let deck0 = Deck(id: id, name: string(o["name"]) ?? "Deck", description: string(o["description"]) ?? "",
-                            background: "", cardStyle: "paper", font: "besley",
+                            background: "", cardStyle: "paper",
                             createdAt: date(o["created"]) ?? now.addingTimeInterval(Double(i)))
             var deck = deck0
             deck.cardStyle = CardTheme.leaves.id

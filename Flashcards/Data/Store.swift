@@ -59,7 +59,7 @@ final class Store {
     @discardableResult
     func createDeck(_ draft: DeckDraft) -> UUID {
         let deck = Deck(id: UUID(), name: draft.name, description: "", background: draft.background,
-                        cardStyle: draft.cardStyle, font: "besley", createdAt: Date())
+                        cardStyle: draft.cardStyle, createdAt: Date())
         decks.append(deck)
         writeCache()
         Task {
@@ -138,6 +138,23 @@ final class Store {
         }
     }
 
+    /// A round of practice finished: count it, and give the deck a star if it was the whole deck
+    /// with every card in Got it. The fifth star masters it for 30 days; when that runs out the
+    /// stars start again from none.
+    func recordPractice(_ deckId: UUID, perfect: Bool) {
+        guard var d = deck(deckId) else { return }
+        let now = Date.now
+        if d.masteredAt != nil && d.mastery(at: now) == nil { d.stars = 0; d.masteredAt = nil }
+        d.practiceCount += 1
+        if perfect && d.stars < Deck.starsToMaster {
+            d.stars += 1
+            if d.stars == Deck.starsToMaster { d.masteredAt = now }
+        }
+        replace(d)
+        let patch = PracticePatch(practice_count: d.practiceCount, stars: d.stars, mastered_at: d.masteredAt)
+        Task { _ = try? await supabase.from("decks").update(patch).eq("id", value: deckId.uuidString).execute() }
+    }
+
     /// Practice: remember whether you knew it, so the deck screen can count the cards you know.
     func setKnown(_ id: UUID, _ knew: Bool) {
         guard var c = card(id), c.known != knew else { return }
@@ -193,6 +210,21 @@ final class Store {
     private func writeCache() {
         let s = Snapshot(decks: decks, cards: cards)
         if let data = try? JSONEncoder().encode(s) { try? data.write(to: cacheURL, options: .atomic) }
+    }
+}
+
+private struct PracticePatch: Encodable {
+    let practice_count: Int
+    let stars: Int
+    let mastered_at: Date?
+
+    // mastered_at is sent even when empty, so a run-out mastery is cleared
+    enum CodingKeys: String, CodingKey { case practice_count, stars, mastered_at }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(practice_count, forKey: .practice_count)
+        try c.encode(stars, forKey: .stars)
+        if let m = mastered_at { try c.encode(m, forKey: .mastered_at) } else { try c.encodeNil(forKey: .mastered_at) }
     }
 }
 
