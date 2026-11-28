@@ -23,7 +23,7 @@ struct MainView: View {
                     case .deck(let id):
                         DeckView(deckId: id, path: $path, zoom: zoom)
                     case .practice(let id):
-                        PracticeView(deckId: id)
+                        PracticeView(deckId: id, path: $path)
                     }
                 }
         }
@@ -124,7 +124,7 @@ struct HomeView: View {
             withTransaction(still) { path.append(.deck(deck.id)) }
         } label: {
             VStack(spacing: 8) {
-                DeckPocket(deck: deck, cards: cards.count, known: cards.filter { $0.known == true }.count)
+                DeckPocket(deck: deck, cards: cards.count)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { DeckTransit.from[deck.id] = $0 }
                 Text(deck.name)
                     .font(.label)

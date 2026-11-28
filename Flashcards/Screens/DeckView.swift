@@ -30,10 +30,15 @@ struct DeckView: View {
     @State private var headerIn = false
 
     // Starting practice: the page's cards gather into one pile in the box, then the pile rises to
-    // where practice's Upcoming pile sits and becomes one small white card.
+    // where practice's Upcoming pile sits and becomes its small card with the deck's painting.
     @State private var gather: [Card] = []    // the cards gathering; empty when not
     @State private var gathered = false       // in one pile
     @State private var risen = false          // up at the Upcoming pile
+    @State private var waiting: [UUID] = []   // back from practice: cards not shown again yet
+    // Meanwhile the grey box the cards sit in grows to fill the screen, covering everything that isn't
+    // in practice, and becomes practice's background. Coming back, it shrinks to the box again.
+    @State private var covered = false        // the growing box is drawn over the screen
+    @State private var expanded = false       // ...and fills it
     // where things are right now; written while scrolling and paging, so not @State (no redraws)
     @State private var live = LiveFrames()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -62,8 +67,19 @@ struct DeckView: View {
                     Text(deck.name)
                         .font(.display)
                         .multilineTextAlignment(.center)
-                        .padding(.top, 8)
+                        .padding(.top, 4)
                         .padding(.horizontal, 24)
+                    // how many times it's been practised, and its stars
+                    HStack(spacing: 6) {
+                        WithTip(tip: "How many times you’ve practised this deck.",
+                                label: deck.practiceCount.counted("practice")) {
+                            InfoPill(text: "\(deck.practiceCount)", small: true, roomy: true) { Icon(name: .redo, size: $0) }
+                        }
+                        WithTip(tip: starsTip(deck), label: starsLabel(deck)) {
+                            StarsPill(deck: deck)
+                        }
+                    }
+                    .padding(.top, 8)
                     GlassEffectContainer(spacing: 12) {
                         HStack(spacing: 12) {
                             Button { sheet = .newCard } label: { Icon(name: .plus) }
@@ -77,10 +93,11 @@ struct DeckView: View {
                                 }
                             }
                             .buttonStyle(.pill(.dark, leadingIcon: true))
-                            .disabled(cards.isEmpty || !gather.isEmpty)
+                            .disabled(cards.isEmpty || !gather.isEmpty || !waiting.isEmpty)
                         }
                     }
-                    .padding(.top, 30)
+                    // tighter than before the badges came, so the card box still fits on the screen
+                    .padding(.top, 18)
                   }
                   .opacity(headerIn ? 1 : 0)
                   .offset(y: headerIn ? 0 : 8)
@@ -93,29 +110,49 @@ struct DeckView: View {
                                 live.box = f
                                 if !introDone { box = f }
                             }
-                            .padding(.top, 35)
+                            .padding(.top, 22)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 40)
             }
+            // the page stays put: it doesn't scroll (swiping between pages of cards still works)
+            .scrollDisabled(true)
             if !introDone && !cards.isEmpty { opening(deck, cards: cards, firstPage: firstPage, look: look) }
-            if !gather.isEmpty { gathering(look) }
+            if covered { growingBox }
+            if !gather.isEmpty { gathering(look, pileCount: cards.count) }
         }
         .onAppear {
             if cards.isEmpty || reduceMotion { introDone = true; headerIn = true }
-            // back from practice: the cards are back in their places
-            gather = []; gathered = false; risen = false
+            // back from practice without the box animation: everything straight back in place
+            if !covered {
+                gather = []; gathered = false; risen = false; waiting = []
+                if introDone { headerIn = true }
+            }
+        }
+        .onChange(of: path.last) { _, top in
+            if top == .deck(deckId) && covered { closePractice() }
         }
         .onChange(of: slots.count >= firstPage.count && box != .zero) { _, ready in if ready { open(firstPage.count) } }
         .navigationBarBackButtonHidden(true)
         .toolbar {
+            // the box covers the bar's buttons too: they fade as it grows and come back as it shrinks.
+            // They stay in the bar, only see-through: taking them out would hide the bar and move the
+            // whole page up under the growing box.
             ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: {
                     Label { Text("Back") } icon: { Icon(name: .arrowBack) }.labelStyle(.iconOnly)
                 }
+                .opacity(expanded ? 0 : 1)
+                .disabled(covered)
             }
-            ToolbarItem(placement: .topBarTrailing) { menu(deck) }
+            .sharedBackgroundVisibility(expanded ? .hidden : .visible)
+            ToolbarItem(placement: .topBarTrailing) {
+                menu(deck)
+                    .opacity(expanded ? 0 : 1)
+                    .disabled(covered)
+            }
+            .sharedBackgroundVisibility(expanded ? .hidden : .visible)
         }
         .sheet(item: $sheet) { s in
             switch s {
@@ -150,7 +187,7 @@ struct DeckView: View {
             // the pocket's front card: 8.5pt below the pocket's middle, 64pt wide
             let from = CGPoint(x: middle.x, y: middle.y + 8.5)
             ZStack {
-                DeckPocket(deck: deck, cards: cards.count, known: cards.filter { $0.known == true }.count, showCards: !staged)
+                DeckPocket(deck: deck, cards: cards.count, showCards: !staged)
                     .scaleEffect(pocketGone ? 0.35 : 1)
                     .offset(y: pocketGone ? 50 : 0)
                     .opacity(pocketGone ? 0 : 1)
@@ -215,13 +252,54 @@ struct DeckView: View {
         guard !reduceMotion, !onPage.isEmpty, live.box != .zero else { openPractice(deck); return }
         var still = Transaction()
         still.disablesAnimations = true
-        withTransaction(still) { gather = onPage; gathered = false; risen = false }
+        // the solid box starts exactly over the grey box, so putting it there shows no change
+        withTransaction(still) { gather = onPage; gathered = false; risen = false; covered = true; expanded = false }
         DispatchQueue.main.async {
             withAnimation(.spring(duration: 0.32, bounce: 0)) { gathered = true }
             withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.38).delay(0.3)) { risen = true }
+            withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.5).delay(0.1)) { expanded = true }
             withAnimation(.easeOut(duration: 0.2)) { headerIn = false }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { openPractice(deck) }
+    }
+
+    // Back from practice: the box shrinks back around the cards and the header fades back in; once
+    // the box is back in place, the cards grow back in slightly one by one, no flying.
+    private func closePractice() {
+        var still = Transaction()
+        still.disablesAnimations = true
+        // the pile isn't drawn coming back: the page's cards stay hidden until it's their turn
+        withTransaction(still) { waiting = gather.map(\.id); gather = []; gathered = false; risen = false }
+        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.5)) { expanded = false }
+        withAnimation(.easeOut(duration: 0.3).delay(0.25)) { headerIn = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            // the box is back where the grey box is: hand over
+            withTransaction(still) { covered = false }
+            let ids = waiting
+            for (i, id) in ids.enumerated() {
+                // each card grows in slightly (see the grid), overlapping the next
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.06) {
+                    waiting.removeAll { $0 == id }
+                }
+            }
+        }
+    }
+
+    // The grey box as one solid colour, growing from where the box is to the whole screen.
+    private var growingBox: some View {
+        GeometryReader { geo in
+            let o = geo.frame(in: .global).origin
+            let r = expanded ? CGRect(origin: .zero, size: geo.size) : live.box.offsetBy(dx: -o.x, dy: -o.y)
+            let shape = RoundedRectangle(cornerRadius: expanded ? 0 : Radius.xl, style: .continuous)
+            shape
+                .fill(Palette.table)
+                .overlay(shape.strokeBorder(Color(red: 60 / 255, green: 60 / 255, blue: 67 / 255).opacity(expanded ? 0 : 0.05), lineWidth: 1))
+                .frame(width: r.width, height: r.height)
+                .position(x: r.midX, y: r.midY)
+        }
+        .ignoresSafeArea()
+        .contentShape(Rectangle())   // nothing under it can be tapped while it's up
+        .accessibilityHidden(true)
     }
 
     private func openPractice(_ deck: Deck) {
@@ -231,7 +309,7 @@ struct DeckView: View {
         withTransaction(still) { path.append(.practice(deck.id)) }
     }
 
-    private func gathering(_ look: CardLook) -> some View {
+    private func gathering(_ look: CardLook, pileCount: Int) -> some View {
         GeometryReader { geo in
             let o = geo.frame(in: .global).origin
             let middle = CGPoint(x: live.box.midX - o.x, y: live.box.midY - o.y)
@@ -242,8 +320,16 @@ struct DeckView: View {
                     if let slot = live.slots[card.id] {
                         let here = CGPoint(x: slot.midX - o.x, y: slot.midY - o.y)
                         let fan = Double(i % 3 - 1) * 3
-                        ArtCard(text: card.front, look: look, radius: risen ? 10 * slot.width / 38 : Radius.lg,
-                                plain: risen ? 1 : 0)
+                        // only the top card casts a shadow: nine stacked ones turn into a dark smudge
+                        // risen, it's the Upcoming pile's card: the front shrunk down, with the
+                        // count of cards to come in the panel (on the top card, the one that shows)
+                        let k = (slot.width / 38 + slot.height / 48) / 2
+                        let w: CGFloat = risen ? 1 : 0
+                        ArtCard(text: card.front, look: look, radius: risen ? 10 * k : Radius.lg,
+                                padding: PileCard.padding(4, k: k, w: w), inset: PileCard.inset(8, k: k, w: w),
+                                panelRadius: PileCard.panelRadius(8, k: k, w: w),
+                                counter: i == gather.count - 1 ? PileCard.counter(pileCount, k: k, w: w) : nil,
+                                glow: i == gather.count - 1)
                             .frame(width: slot.width, height: slot.height)
                             .scaleEffect(x: risen ? 38 / slot.width : 1, y: risen ? 48 / slot.height : 1)
                             .rotationEffect(.degrees(risen ? 0 : (gathered ? fan : 0)))
@@ -255,6 +341,18 @@ struct DeckView: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func starsTip(_ deck: Deck) -> String {
+        if let left = deck.mastery() {
+            let days = max(1, Int((left * Double(Deck.masteryDays)).rounded(.up)))
+            return "Mastered! It lasts \(Deck.masteryDays) days: \(days.counted("day")) left. Then the stars start again."
+        }
+        return "Get every card right practising the whole deck to earn a star. \(Deck.starsToMaster) stars and you’ve mastered it for \(Deck.masteryDays) days."
+    }
+
+    private func starsLabel(_ deck: Deck) -> String {
+        deck.mastery() != nil ? "Mastered" : "\(deck.shownStars()) of \(Deck.starsToMaster) stars"
     }
 
     private func menu(_ deck: Deck) -> some View {
@@ -283,7 +381,12 @@ struct DeckView: View {
                             }
                             .buttonStyle(PressStyle())
                             .accessibilityLabel(card.front)
-                            .opacity(introDone && !gather.contains(where: { $0.id == card.id }) ? 1 : 0)
+                            // back from practice, each card comes in a touch small and grows to size;
+                            // it only needs a blink to become visible
+                            .scaleEffect(waiting.contains(card.id) ? 0.94 : 1)
+                            .animation(.spring(duration: 0.45, bounce: 0), value: waiting.contains(card.id))
+                            .opacity(introDone && !gather.contains(where: { $0.id == card.id }) && !waiting.contains(card.id) ? 1 : 0)
+                            .animation(.easeOut(duration: 0.08), value: waiting.contains(card.id))
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
                                 live.slots[card.id] = f
                                 if i == 0 && !introDone { slots[card.id] = f }

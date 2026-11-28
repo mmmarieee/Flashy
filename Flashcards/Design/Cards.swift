@@ -11,6 +11,24 @@ struct ArtCard: View {
     var radius: CGFloat? = nil
     /// 0 shows the card, 1 turns it into a plain white pile card (the art and words fade out).
     var plain: CGFloat = 0
+    /// the white frame's width, when it's changing (a card shrinking into a pile keeps a 2pt frame)
+    var padding: CGFloat? = nil
+    /// how far the panel sits inside the painting, and its corners, when they're changing
+    var inset: CGFloat? = nil
+    var panelRadius: CGFloat? = nil
+    /// the Upcoming pile's count, written in the panel in place of the question: `show` 1 shows the
+    /// count, 0 the question, in between one fades into the other as the card grows or shrinks
+    var counter: Counter? = nil
+
+    struct Counter {
+        var text: String
+        var size: CGFloat
+        var show: CGFloat
+        /// the pile's own count rolls to its new number; a card leaving the pile keeps its number
+        var rolls = false
+    }
+    /// false leaves out the soft shadow (cards stacked in a pile, where only the top one shows it)
+    var glow = true
 
     private var m: (outer: CGFloat, pad: CGFloat, inset: CGFloat, panel: CGFloat, font: Font, ink: Color) {
         switch size {
@@ -22,8 +40,11 @@ struct ArtCard: View {
     var body: some View {
         let m = m
         let outer = radius ?? m.outer
-        let inner = RoundedRectangle(cornerRadius: max(0, outer - m.pad), style: .continuous)
-        CardFrame(radius: outer, padding: m.pad, fill: size == .tile ? Palette.surface : .white) {
+        let pad = padding ?? m.pad
+        let inner = RoundedRectangle(cornerRadius: max(0, outer - pad), style: .continuous)
+        let panel: CGFloat = look.capsule ? 999 : (panelRadius ?? m.panel)
+        let show = counter?.show ?? 0
+        CardFrame(radius: outer, padding: pad, fill: size == .tile ? Palette.surface : .white, glow: glow) {
             ZStack {
                 Color.white
                 Color.clear
@@ -34,11 +55,11 @@ struct ArtCard: View {
                     }
                     .clipped()
                     .opacity(1 - plain)
-                RoundedRectangle(cornerRadius: look.capsule ? 999 : m.panel, style: .continuous)
+                RoundedRectangle(cornerRadius: panel, style: .continuous)
                     .fill(look.panel)
                     .overlay {
                         if let ring = look.ring {
-                            RoundedRectangle(cornerRadius: look.capsule ? 999 : m.panel, style: .continuous)
+                            RoundedRectangle(cornerRadius: panel, style: .continuous)
                                 .strokeBorder(ring, lineWidth: size == .tile ? max(1, look.ringWidth * 0.4) : look.ringWidth)
                         }
                     }
@@ -52,13 +73,77 @@ struct ArtCard: View {
                             .minimumScaleFactor(size == .tile ? 0.9 : 0.6)
                             .padding(.horizontal, size == .tile ? 4 : 24)
                             .padding(.vertical, size == .tile ? 4 : 24)
+                            .modifier(CounterFade(show: show, isCounter: false))
                     }
-                    .padding(m.inset)
+                    .overlay {
+                        if let counter {
+                            Text(counter.text)
+                                .font(.ui(counter.size, .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(m.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
+                                .contentTransition(counter.rolls ? .numericText() : .identity)
+                                .modifier(CounterFade(show: show, isCounter: true))
+                        }
+                    }
+                    .padding(inset ?? m.inset)
                     .opacity(1 - plain)
             }
             .clipShape(inner)
             .overlay(inner.strokeBorder(Color.black.opacity(0.05), lineWidth: 0.5))
         }
+    }
+}
+
+// The count and the question take each other's place, quickly and with a bounce: as a card leaves the
+// pile its count shrinks away in the first 15% of the way, and the question pops up from small,
+// overshooting a touch before it settles. Coming back onto the pile it all runs the other way.
+// Animatable, so the curve holds while a card glides as well as while it's dragged.
+struct CounterFade: ViewModifier, Animatable {
+    var show: CGFloat
+    var isCounter: Bool
+    var animatableData: CGFloat {
+        get { show }
+        set { show = newValue }
+    }
+    func body(content: Content) -> some View {
+        if isCounter {
+            // 0 on the pile, 1 gone
+            let t = max(0, min(1, (1 - show) / 0.15))
+            content
+                .scaleEffect(1 - 0.7 * t * t)
+                .opacity(Double(1 - t))
+        } else {
+            // 0 not yet there, 1 in place: starts as the count is going
+            let t = max(0, min(1, (0.88 - show) / 0.25))
+            content
+                .scaleEffect(0.3 + 0.7 * Self.backOut(t))
+                .opacity(Double(min(1, t * 3)))
+        }
+    }
+
+    // ease out with an overshoot: past 1 a little, then back
+    private static func backOut(_ t: CGFloat) -> CGFloat {
+        let c1: CGFloat = 2.6, c3 = c1 + 1
+        let u = t - 1
+        return 1 + c3 * u * u * u + c1 * u * u
+    }
+}
+
+// The Upcoming pile's card, 38 × 48: the card's front shrunk down, with a 2pt white frame, the
+// panel filling it 3pt in from the painting's edge, and the count in the panel in the question's
+// colour. Cards drawn bigger and scaled down to the pile give these in their own points (`k` of
+// their points to one of the pile's), and `w` (0 a full card, 1 the pile's card) blends to them
+// from the card's own frame, inset and corners.
+enum PileCard {
+    static let frame: CGFloat = 2, inset: CGFloat = 3, panelRadius: CGFloat = 5, countSize: CGFloat = 12
+
+    static func padding(_ base: CGFloat, k: CGFloat, w: CGFloat) -> CGFloat { base + (frame * k - base) * w }
+    static func inset(_ base: CGFloat, k: CGFloat, w: CGFloat) -> CGFloat { base + (inset * k - base) * w }
+    static func panelRadius(_ base: CGFloat, k: CGFloat, w: CGFloat) -> CGFloat { base + (panelRadius * k - base) * w }
+    static func counter(_ count: Int, k: CGFloat, w: CGFloat, rolls: Bool = false) -> ArtCard.Counter {
+        .init(text: "\(count)", size: countSize * k, show: w, rolls: rolls)
     }
 }
 
@@ -122,12 +207,11 @@ struct MiniCard: View {
     }
 }
 
-// A deck on the home screen: three cards in a glass pocket, a paper clip, a yellow star with how many
-// cards you knew, and a badge on the pocket with the number of cards. 78 × 105, as in Figma.
+// A deck on the home screen: three cards in a glass pocket, a paper clip, and a badge on the pocket
+// with the number of cards. 78 × 105, as in Figma.
 struct DeckPocket: View {
     var deck: Deck
     var cards: Int
-    var known: Int
     /// false once the cards have left the pocket (opening a deck)
     var showCards = true
 
@@ -143,16 +227,6 @@ struct DeckPocket: View {
                 MiniCard(look: look, width: 64, height: 88).offset(x: 7, y: 17)
             }
             .opacity(showCards ? 1 : 0)
-            Image("fig-star-yellow")
-                .rotationEffect(.degrees(-14.33))
-                .shadow(color: Color(red: 12 / 255, green: 12 / 255, blue: 13 / 255).opacity(0.05), radius: 2, y: 1)
-                .position(x: 55.1, y: 61.1)
-            Text("\(known)")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(Palette.ink70)
-                .rotationEffect(.degrees(-14.33))
-                .position(x: 55.4, y: 61.7)
             // the pocket's front: Liquid Glass, so the cards behind it show through blurred
             Color.clear
                 .frame(width: 78, height: 49)
@@ -249,17 +323,42 @@ struct DeckBadge: View {
     }
 }
 
-// The big star at the end of a round: a glassy outline, the yellow filling and a smile.
+// The big star at the end of a round: a glass star, the yellow filling up to `level` (0 empty,
+// 1 full) and a face that goes from sad, through straight, to a smile as it fills.
 struct ResultStar: View {
+    var level: CGFloat = 0.7
+    /// 0 calm, 1 scared (wide eyes, worried brows, an O mouth): while it's dragged and flung about
+    var scared: CGFloat = 0
+    /// how far it's turned, in radians. Pass it here rather than rotating the view: Liquid Glass
+    /// doesn't turn with a rotation effect (it's redrawn to fit the turned box, so the star seems to
+    /// grow and shrink), so the glass's shape is turned instead
+    var angle: Double = 0
+
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Image("fig-result-star").position(x: 60, y: 60)
-            Image("fig-result-fill").position(x: 59, y: 74)
-            Image("fig-result-face")
-                .renderingMode(.template)
-                .foregroundStyle(Palette.icon)
-                .scaleEffect(y: -1)
-                .position(x: 59, y: 64.5)
+            // the yellow, filling the whole star up to the level, behind the glass: the glass frosts
+            // it and softens its top edge
+            // (a mask, not a path intersection: on iOS the intersection came back as a plain box)
+            StarGlass()
+                .fill(Color(hex: 0xFFCC00))
+                .mask(StarLevel(level: level))
+                .frame(width: 116, height: 116)
+                .rotationEffect(.radians(angle))
+                .position(x: 60, y: 60)
+            // the star itself: Liquid Glass like the pocket on the home screen
+            Color.clear
+                .frame(width: 116, height: 116)
+                .glassEffect(.regular.tint(Color(hex: 0x787878).opacity(0.2)), in: StarGlass(angle: angle))
+                .overlay(StarGlass(angle: angle).stroke(Color.black.opacity(0.05), lineWidth: 1))
+                .position(x: 60, y: 60)
+            ZStack(alignment: .topLeading) {
+                StarFace(level: level, scared: scared)
+                    .frame(width: 29.6, height: 27.2)
+                    .foregroundStyle(Palette.icon)
+                    .position(x: 60, y: 67)
+            }
+            .frame(width: 120, height: 120)
+            .rotationEffect(.radians(angle))
         }
         .frame(width: 120, height: 120)
         .shadow(color: Color(red: 12 / 255, green: 12 / 255, blue: 13 / 255).opacity(0.1), radius: 8, y: 16)
@@ -268,16 +367,202 @@ struct ResultStar: View {
     }
 }
 
+// The star's outline, from fig-result-star, in its 108 × 108 box.
+private func starPath(in rect: CGRect) -> Path {
+    let sx = rect.width / 108.016, sy = rect.height / 108.008
+    func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+    var path = Path()
+    path.move(to: p(62.646, 11.2209))
+    path.addLine(to: p(71.4451, 28.9644))
+    path.addCurve(to: p(78.5443, 34.2572), control1: p(72.6449, 31.4344), control2: p(75.8446, 33.8035))
+    path.addLine(to: p(94.4925, 36.9288))
+    path.addCurve(to: p(99.7419, 53.4625), control1: p(104.691, 38.6426), control2: p(107.091, 46.103))
+    path.addLine(to: p(87.3433, 65.9636))
+    path.addCurve(to: p(84.7436, 75.0873), control1: p(85.2435, 68.0807), control2: p(84.0937, 72.1637))
+    path.addLine(to: p(88.2932, 90.5625))
+    path.addCurve(to: p(73.8948, 101.148), control1: p(91.0929, 102.812), control2: p(84.6436, 107.55))
+    path.addLine(to: p(58.9465, 92.2259))
+    path.addCurve(to: p(49.0475, 92.2259), control1: p(56.2468, 90.6129), control2: p(51.7972, 90.6129))
+    path.addLine(to: p(34.0992, 101.148))
+    path.addCurve(to: p(19.7008, 90.5625), control1: p(23.4004, 107.55), control2: p(16.9011, 102.761))
+    path.addLine(to: p(23.2504, 75.0873))
+    path.addCurve(to: p(20.6507, 65.9636), control1: p(23.9003, 72.1637), control2: p(22.7504, 68.0807))
+    path.addLine(to: p(8.25205, 53.4625))
+    path.addCurve(to: p(13.5015, 36.9288), control1: p(0.952853, 46.103), control2: p(3.3026, 38.6426))
+    path.addLine(to: p(29.4497, 34.2572))
+    path.addCurve(to: p(36.4989, 28.9644), control1: p(32.0994, 33.8035), control2: p(35.2991, 31.4344))
+    path.addLine(to: p(45.298, 11.2209))
+    path.addCurve(to: p(62.646, 11.2209), control1: p(50.0974, 1.59304), control2: p(57.8966, 1.59304))
+    path.closeSubpath()
+    return path
+}
+
+// The glass star: the outline's shape with its 8pt rounded stroke filled in, so it keeps the outline
+// image's size and soft points, in a 116 × 116 box (the 108 one plus the stroke's 4 all round).
+private struct StarGlass: Shape {
+    var angle: Double = 0
+    var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let k = rect.width / 116
+        let star = starPath(in: CGRect(x: rect.minX + 4 * k, y: rect.minY + 4 * k, width: 108.016 * k, height: 108.008 * k))
+        let whole = star.union(star.strokedPath(StrokeStyle(lineWidth: 8 * k, lineCap: .round, lineJoin: .round)))
+        guard angle != 0 else { return whole }
+        // turned about the middle of its box
+        let turn = CGAffineTransform(translationX: rect.midX, y: rect.midY)
+            .rotated(by: angle)
+            .translatedBy(x: -rect.midX, y: -rect.midY)
+        return whole.applying(turn)
+    }
+}
+
+// The part of the star's box below the level: the yellow shows through it.
+private struct StarLevel: Shape {
+    var level: CGFloat
+    var animatableData: CGFloat {
+        get { level }
+        set { level = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let b = StarGlass().path(in: rect).boundingRect
+        let top = b.maxY - b.height * max(0, min(1, level))
+        return Path(CGRect(x: rect.minX, y: top, width: rect.width, height: rect.maxY - top))
+    }
+}
+
+// The star's face, drawn in an 18.5 × 17 box (fig-result-face's) and shown bigger, rounded like the icons, with some attitude that changes as it
+// fills: nearly empty it's unimpressed (heavy lids, one eyebrow up, a lopsided frown); around half
+// it's "meh" (half-lidded, a flat crooked mouth); from about three quarters it's smug (eyes shut
+// in a happy squint and a lopsided grin). Everything morphs in between.
+private struct StarFace: Shape {
+    /// how full the star is: the face morphs with it as it fills
+    var level: CGFloat
+    var scared: CGFloat = 0
+    var blink: CGFloat = 0
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(level, scared) }
+        set { level = newValue.first; scared = newValue.second }
+    }
+
+    // 0 unimpressed, 1 meh, 2 smug, from the level: unimpressed under half, meh from half, smug from
+    // about three quarters, morphing in between
+    private var mood: CGFloat {
+        let l = max(0, min(1, level))
+        let stops: [(CGFloat, CGFloat)] = [(0, 0), (0.45, 0.15), (0.55, 1), (0.62, 1), (0.75, 2), (1, 2)]
+        for i in 1..<stops.count where l <= stops[i].0 {
+            let (a, b) = (stops[i - 1], stops[i])
+            return a.1 + (b.1 - a.1) * (l - a.0) / (b.0 - a.0)
+        }
+        return 2
+    }
+
+    private struct Look {
+        var lid: CGFloat     // 0 open, 1 heavy half-closed lids
+        var squint: CGFloat  // 0 dot eyes, 1 happy ^ ^ eyes
+        var brow: CGFloat    // 0 none, 1 one eyebrow raised
+        var smile: CGFloat   // -1 frown, 0 flat, 1 smile
+        var tilt: CGFloat    // the mouth's slant: + right corner up
+        var width: CGFloat   // half the mouth's width
+    }
+
+    // unimpressed, meh, smug
+    private static let looks: [Look] = [
+        Look(lid: 1, squint: 0, brow: 1, smile: -0.7, tilt: -0.6, width: 5.5),
+        Look(lid: 0.55, squint: 0, brow: 0, smile: 0, tilt: 0.45, width: 4.5),
+        Look(lid: 0, squint: 1, brow: 0, smile: 1.15, tilt: 0.65, width: 7),
+    ]
+
+    // between two looks; a spring's overshoot past either end carries on a little, so the face
+    // over-reacts and settles
+    private var look: Look {
+        let m = max(-0.3, min(2.3, mood))
+        let i = m < 1 ? 0 : 1
+        let (a, b) = (Self.looks[i], Self.looks[i + 1])
+        let t = m - CGFloat(i)
+        func mix(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * t }
+        return Look(lid: max(0, mix(a.lid, b.lid)), squint: max(0, min(1, mix(a.squint, b.squint))),
+                    brow: max(0, mix(a.brow, b.brow)), smile: mix(a.smile, b.smile),
+                    tilt: mix(a.tilt, b.tilt), width: max(0, mix(a.width, b.width)))
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let k = rect.width / 18.5
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        func stroke(_ path: Path, _ w: CGFloat) -> Path {
+            w > 0.05 ? path.strokedPath(StrokeStyle(lineWidth: w * k, lineCap: .round, lineJoin: .round)) : Path()
+        }
+        let f = look
+        // scared takes over from the look: lids up, eyes open wide, the mouth goes from its line to an O
+        let sc = max(0, min(1, scared)), calm = 1 - sc
+        var out = Path()
+        for cx in [2.75, 15.75] as [CGFloat] {
+            let cy: CGFloat = 3
+            let lid = f.lid * calm, squint = f.squint * calm
+            // the eye: a round dot that stretches into a short rounded dash as the lids get heavy,
+            // and fades out of the way as the eye squints shut; round ends, like the icons.
+            // Scared, it's a big round dot
+            let open = (2.4 - 0.5 * lid) * (1 - squint) + 1.3 * sc
+            let w = open + (min(open, 1.1) - open) * blink   // a blink shuts it to a thin line
+            let h = 1.1 * lid + (1.6 - 1.1 * lid) * blink * (1 - squint)
+            var eye = Path()
+            eye.move(to: p(cx - h, cy + 0.3 * lid))
+            eye.addLine(to: p(cx + h + 0.001, cy + 0.3 * lid))
+            out.addPath(stroke(eye, w))
+            // the happy squint: a soft ^
+            var arc = Path()
+            arc.move(to: p(cx - 2.3, cy + 1.2))
+            arc.addCurve(to: p(cx + 2.3, cy + 1.2), control1: p(cx - 1.9, cy - 1.8), control2: p(cx + 1.9, cy - 1.8))
+            out.addPath(stroke(arc, 1.25 * squint))
+            // worried brows, both up, their inner ends higher
+            let inward: CGFloat = cx < 9 ? 1 : -1
+            var worry = Path()
+            worry.move(to: p(cx - 2 * inward, -1.2))
+            worry.addQuadCurve(to: p(cx + 1.8 * inward, -3.2), control: p(cx, -2.6))
+            out.addPath(stroke(worry, 1.15 * sc))
+        }
+        // one eyebrow up, over the right eye: "excuse me?"
+        var brow = Path()
+        brow.move(to: p(13.5, -1.2 - 0.6 * f.brow))
+        brow.addQuadCurve(to: p(18, -2.2 - 1.6 * f.brow), control: p(15.5, -3 - 1.4 * f.brow))
+        out.addPath(stroke(brow, 1.15 * f.brow * calm))
+        // the mouth: slanted by tilt, bent by smile, drawing in to nothing as the O opens
+        let mx: CGFloat = 9.25, my: CGFloat = 13
+        let half = f.width * calm, tilt = f.tilt * calm, smile = f.smile * calm
+        if half > 0.2 {
+            let left = p(mx - half, my + 1.6 * tilt), right = p(mx + half, my - 1.6 * tilt)
+            let mid = CGPoint(x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 + 2.6 * smile * k)
+            var mouth = Path()
+            mouth.move(to: left)
+            mouth.addQuadCurve(to: right, control: CGPoint(x: 2 * mid.x - (left.x + right.x) / 2, y: 2 * mid.y - (left.y + right.y) / 2))
+            out.addPath(stroke(mouth, 1.25))
+        }
+        // the O
+        if sc > 0.02 {
+            let ow = 4 * sc, oh = 5 * sc
+            out.addPath(stroke(Path(ellipseIn: CGRect(origin: p(mx - ow / 2, my + 0.5 - oh / 2), size: CGSize(width: ow * k, height: oh * k))), 1.25))
+        }
+        return out
+    }
+}
+
 // A practice pile: one small white card with its count (an empty, dashed spot when it holds none).
 struct Pile: View {
     var count: Int
     var dim: Double = 0.1
+    /// whether it holds cards; by default, whether `count` is above 0 (the results count up from 0
+    /// on a pile that's already full)
+    var filled: Bool?
 
     var body: some View {
         let outer = RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
         let inner = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let empty = !(filled ?? (count > 0))
         ZStack {
-            if count == 0 {
+            if empty {
                 inner.strokeBorder(Color.black.opacity(0.15), style: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
             } else {
                 inner.fill(.white)
@@ -290,8 +575,8 @@ struct Pile: View {
                 .contentTransition(.numericText(value: Double(count)))
         }
         .padding(2)
-        .background(count == 0 ? Color.clear : .white, in: outer)
-        .overlay(outer.strokeBorder(Color.black.opacity(count == 0 ? 0.2 : 0.1), lineWidth: 0.5))
+        .background(empty ? Color.clear : .white, in: outer)
+        .overlay(outer.strokeBorder(Color.black.opacity(empty ? 0.2 : 0.1), lineWidth: 0.5))
         .frame(width: 38, height: 48)
         .animation(.spring(duration: 0.3, bounce: 0), value: count)
         .accessibilityHidden(true)

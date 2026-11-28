@@ -8,6 +8,9 @@ enum Palette {
     static let ink50 = Color(.secondaryLabel)
     static let ink35 = Color(.tertiaryLabel)         // Labels/Tertiary
     static let tile = Color(red: 116 / 255, green: 116 / 255, blue: 128 / 255).opacity(0.08)   // Fills/Quaternary
+    /// `tile` laid over `bg`, as one solid colour: the grey box a deck's cards sit in, grown to fill
+    /// the screen as practice opens, and practice's background
+    static let table = Color(red: 223.64 / 255, green: 223.64 / 255, blue: 224.6 / 255)
     static let pill = Color(red: 118 / 255, green: 118 / 255, blue: 128 / 255).opacity(0.12)   // Fills/Tertiary
     static let surface = Color(hex: 0xF2F2F7)        // sheets and menus (Backgrounds/Secondary)
     static let field = Color.black.opacity(0.05)     // text fields, swatches, the preview
